@@ -1,0 +1,51 @@
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+
+# Python cache & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+
+# Django local database, logs, and secrets
+*.sqlite3
+*.sqlite3-journal
+*.log
+*.jsonl
+.env
+.env.*
+!.env.example
+local_settings.py
+staticfiles/
+media/
+
+# Model checkpoints, binary weights, and external reference clones
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+*.bin
+artifacts/
+honeypot_ref/
+honeypot_repo/
+blackspider_ref/
+athena_ref/
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+
+# Preserve empty reserved model placeholder folders
+!.gitkeep
