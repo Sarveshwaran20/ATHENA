@@ -13,18 +13,19 @@ export function DiagnosisCard({
   remediating = false,
   compact = false,
 }: DiagnosisCardProps) {
-  const { executeRemediation } = useFirewall();
+  const { executeRemediation, remediatingIds } = useFirewall();
   const isRemediated = entry.state === "REMEDIATED";
+  const isBusy = remediating || Boolean(remediatingIds[entry.id]);
+  const actionLabel =
+    entry.rule === "SCHEMA_HASH_MISMATCH" ? "Re-pin MCP Schema" : "Execute Secret Rotation";
 
   return (
     <div
-      className={`rounded-card border transition-colors ${
-        compact ? "p-2.5 text-xs" : "p-3.5 text-sm"
-      } ${
-        isRemediated
+      className={`rounded-card border transition-colors ${compact ? "p-2.5 text-xs" : "p-3.5 text-sm"
+        } ${isRemediated
           ? "border-brand-200 bg-brand-50 dark:border-brand-800 dark:bg-brand-950"
           : "border-deny-border bg-deny-soft"
-      }`}
+        }`}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-start gap-2 min-w-0">
@@ -41,9 +42,8 @@ export function DiagnosisCard({
           )}
           <div className="min-w-0 space-y-1.5">
             <p
-              className={`font-semibold leading-snug ${
-                isRemediated ? "text-brand-800 dark:text-brand-200" : "text-deny-fg"
-              }`}
+              className={`font-semibold leading-snug ${isRemediated ? "text-brand-800 dark:text-brand-200" : "text-deny-fg"
+                }`}
             >
               {entry.reason}
             </p>
@@ -85,12 +85,12 @@ export function DiagnosisCard({
         ) : (
           <button
             type="button"
-            disabled={remediating}
+            disabled={isBusy}
             onClick={() => void executeRemediation(entry.id)}
             className="inline-flex items-center gap-1.5 rounded-control bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-60 transition-colors cursor-pointer"
           >
             <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{remediating ? "Rotating..." : "Execute Secret Rotation"}</span>
+            <span>{isBusy ? "Applying..." : actionLabel}</span>
           </button>
         )}
       </div>

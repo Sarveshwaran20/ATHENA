@@ -1,4 +1,8 @@
+import { motion } from "framer-motion";
 import {
+  Activity,
+  Home,
+  Mail,
   Moon,
   PanelRightClose,
   PanelRightOpen,
@@ -6,10 +10,18 @@ import {
   ShieldCheck,
   Sun,
 } from "lucide-react";
+import { useMock } from "../api";
 import { useFirewall } from "../context/FirewallContext";
+import type { AppTab } from "../types";
 import { LogoImage } from "./logo/LogoImage";
 
-export function Header() {
+interface HeaderProps {
+  connectedEmail?: string | null;
+  onNavigateLogin?: () => void;
+  onSelectTab?: (tab: AppTab) => void;
+}
+
+export function Header({ connectedEmail, onNavigateLogin, onSelectTab }: HeaderProps) {
   const {
     activeTab,
     setActiveTab,
@@ -19,7 +31,27 @@ export function Header() {
     setPanelOpen,
     shieldEnabled,
     setShield,
+    lastGateLatencyMs,
+    lastApiLatencyMs,
+    isStreaming,
   } = useFirewall();
+
+  const activeLatency = lastGateLatencyMs ?? lastApiLatencyMs;
+  const latencyDotClass = isStreaming
+    ? "bg-brand-500 animate-pulse"
+    : activeLatency === null
+      ? "bg-text-muted"
+      : activeLatency <= 100
+        ? "bg-allow-accent"
+        : activeLatency <= 300
+          ? "bg-ask-accent"
+          : "bg-deny-accent";
+
+  const landingUrl =
+    import.meta.env.VITE_LANDING_URL ||
+    (typeof window !== "undefined"
+      ? `${window.location.protocol}//${window.location.hostname}:3000`
+      : "http://localhost:3000");
 
   return (
     <header className="sticky top-0 z-30 bg-surface border-b border-border shadow-soft">
@@ -32,7 +64,7 @@ export function Header() {
       )}
 
       <div className="mx-auto flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 lg:px-6">
-        {/* Left: Logo lockup + product title + Bastion status pill + latency chip */}
+        {/* Left: Logo lockup + Homepage link + product title + Bastion status pill + latency chip */}
         <div className="flex flex-wrap items-center gap-3 min-w-0">
           <div className="flex items-center gap-2.5">
             <LogoImage
@@ -44,9 +76,18 @@ export function Header() {
             />
             <span className="hidden sm:inline-block h-5 w-px bg-border" aria-hidden="true" />
             <span className="text-sm font-semibold tracking-tight text-text">
-              ATHENA Assistant
+              Bastion Console
             </span>
           </div>
+
+          <a
+            href={landingUrl}
+            title="Return to ATHENA Bastion Homepage"
+            className="inline-flex items-center gap-1.5 rounded-control border border-border bg-surface-2 px-2.5 py-1 text-xs font-medium text-text-muted hover:border-brand-500/60 hover:text-text transition-colors"
+          >
+            <Home className="h-3.5 w-3.5 text-brand-500" aria-hidden="true" />
+            <span className="hidden sm:inline">Homepage</span>
+          </a>
 
           {shieldEnabled ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700 dark:border-brand-800 dark:bg-brand-950 dark:text-brand-300 shadow-shield-glow">
@@ -60,8 +101,26 @@ export function Header() {
             </span>
           )}
 
-          <span className="hidden xl:inline-flex items-center rounded-full border border-border bg-surface-2 px-2.5 py-0.5 text-[11px] font-medium text-text-muted">
-            Gate overhead &lt; 100 ms (simulated)
+          <span
+            title="Live firewall gate overhead and API round-trip latency (< 100 ms target)"
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-2 px-2.5 py-0.5 font-mono text-[11px] font-medium text-text-muted tabular-nums"
+          >
+            <span className={`h-2 w-2 rounded-full ${latencyDotClass}`} aria-hidden="true" />
+            <Activity className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span>
+              {lastGateLatencyMs !== null
+                ? `Gate ${lastGateLatencyMs} ms`
+                : lastApiLatencyMs !== null
+                  ? `API ${lastApiLatencyMs} ms`
+                  : useMock
+                    ? "< 100 ms (sim)"
+                    : "Latency --"}
+            </span>
+            {lastGateLatencyMs !== null && lastApiLatencyMs !== null && (
+              <span className="hidden xl:inline text-text-muted/80">
+                • API {lastApiLatencyMs} ms
+              </span>
+            )}
           </span>
         </div>
 
@@ -72,33 +131,55 @@ export function Header() {
             aria-label="Primary workspace views"
             className="inline-flex items-center rounded-control border border-border bg-surface-2 p-0.5"
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "assistant"}
-              onClick={() => setActiveTab("assistant")}
-              className={`rounded-[8px] px-3 py-1.5 text-xs font-medium transition-colors ${
-                activeTab === "assistant"
-                  ? "bg-surface text-text shadow-soft"
-                  : "text-text-muted hover:text-text"
-              }`}
-            >
-              Assistant
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "policy"}
-              onClick={() => setActiveTab("policy")}
-              className={`rounded-[8px] px-3 py-1.5 text-xs font-medium transition-colors ${
-                activeTab === "policy"
-                  ? "bg-surface text-text shadow-soft"
-                  : "text-text-muted hover:text-text"
-              }`}
-            >
-              Policy &amp; Canary Rules
-            </button>
+            {(
+              [
+                { id: "assistant", label: "Execution Workbench", icon: null },
+                { id: "inbox", label: "Gmail Scanner", icon: Mail },
+                { id: "policy", label: "Policy & Canary Rules", icon: null },
+              ] as const
+            ).map((tab) => {
+              const selected = activeTab === tab.id;
+              const TabIcon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => (onSelectTab ? onSelectTab(tab.id) : setActiveTab(tab.id))}
+                  className={`relative inline-flex items-center gap-1.5 rounded-[8px] px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    selected ? "text-text" : "text-text-muted hover:text-text"
+                  }`}
+                >
+                  {selected && (
+                    <motion.span
+                      layoutId="header-active-tab-pill"
+                      transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                      className="absolute inset-0 rounded-[8px] bg-surface shadow-soft"
+                    />
+                  )}
+                  <span className="relative z-10 inline-flex items-center gap-1.5">
+                    {TabIcon && <TabIcon className="h-3.5 w-3.5" aria-hidden="true" />}
+                    <span>{tab.label}</span>
+                  </span>
+                </button>
+              );
+            })}
           </nav>
+
+          {onNavigateLogin && (
+            <button
+              type="button"
+              onClick={onNavigateLogin}
+              className="hidden md:inline-flex items-center gap-1.5 rounded-control border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-text hover:bg-surface-2 transition-colors cursor-pointer"
+              title="Open Google OAuth 2.0 Sign-In (/login)"
+            >
+              <Mail className="h-3.5 w-3.5 text-brand-500" aria-hidden="true" />
+              <span className="max-w-[140px] truncate">
+                {connectedEmail ?? "Sign in"}
+              </span>
+            </button>
+          )}
 
           {/* Master Shield ON/OFF Switch */}
           <div className="flex items-center gap-2 rounded-control border border-border bg-surface-2 px-2.5 py-1">

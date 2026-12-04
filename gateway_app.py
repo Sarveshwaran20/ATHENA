@@ -25,6 +25,7 @@ class EvaluateRequest(BaseModel):
     content: str = Field(..., min_length=1)
     prompt: str = Field(default="Summarize this content safely and concisely.")
     block_threshold: float = Field(default=0.75, ge=0.0, le=1.0)
+    scan_only: bool = Field(default=False)
 
 
 def load_scanner(
@@ -177,6 +178,16 @@ async def evaluate(req: EvaluateRequest):
             status_code=403,
             detail={"blocked": True, "channel": req.channel, "risk": round(risk, 4)},
         )
+
+    if req.scan_only:
+        return {
+            "blocked": False,
+            "channel": req.channel,
+            "risk": round(risk, 4),
+            "scan_only": True,
+            "model": LLM_MODEL,
+            "reply": None,
+        }
 
     guarded_prompt = (
         f"{req.prompt}\n\n"

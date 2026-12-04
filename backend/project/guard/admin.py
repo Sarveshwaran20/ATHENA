@@ -3,12 +3,17 @@ from django.contrib import admin
 from .models import (
     ApprovalRequest,
     AuditLogEntry,
+    BastionConfig,
+    BastionEventRecord,
     CanaryEvent,
     CanaryToken,
     ContentScan,
     GatekeeperDecision,
+    GmailMessageRecord,
+    GoogleOAuthConnection,
     GuardSession,
     Incident,
+    ScanEvent,
     ScanFinding,
     SecurityAlert,
     SimulatedOutbox,
@@ -114,3 +119,33 @@ class AuditLogEntryAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(BastionConfig)
+class BastionConfigAdmin(admin.ModelAdmin):
+    list_display = ('owner', 'shield_enabled', 'core_engine', 'smart_sync', 'shield_guard', 'session_taint', 'updated_at')
+
+
+@admin.register(BastionEventRecord)
+class BastionEventRecordAdmin(admin.ModelAdmin):
+    list_display = ('id', 'owner', 'tool', 'verdict', 'state', 'taint', 'latency_ms', 'ts')
+    list_filter = ('verdict', 'state', 'taint')
+
+
+@admin.register(GoogleOAuthConnection)
+class GoogleOAuthConnectionAdmin(admin.ModelAdmin):
+    list_display = ('email', 'owner', 'mode', 'connected', 'last_synced_at', 'updated_at')
+    list_filter = ('mode', 'connected')
+    exclude = ('encrypted_access_token', 'encrypted_refresh_token')
+
+
+@admin.register(GmailMessageRecord)
+class GmailMessageRecordAdmin(admin.ModelAdmin):
+    list_display = ('subject', 'sender', 'owner', 'scan_status', 'badge', 'overall_risk', 'last_scanned_at')
+    list_filter = ('scan_status', 'badge')
+
+
+@admin.register(ScanEvent)
+class ScanEventAdmin(admin.ModelAdmin):
+    list_display = ('channel', 'target_label', 'verdict', 'blocked', 'risk_score', 'gateway_status', 'llm_halted', 'created_at')
+    list_filter = ('channel', 'blocked', 'verdict', 'llm_halted')

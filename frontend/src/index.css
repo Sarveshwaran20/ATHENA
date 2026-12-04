@@ -55,22 +55,22 @@
 }
 
 .dark {
-  /* Dark mode tokens */
-  --bg: #0B1410;
-  --surface: #111C16;
-  --surface-2: #172620;
-  --border: #223329;
-  --text: #E6F0EA;
-  --text-muted: #8FA398;
+  /* Carbon obsidian SecOps dark mode tokens */
+  --bg: #070A0D;
+  --surface: #0F1419;
+  --surface-2: #151C23;
+  --border: #1F2933;
+  --text: #EDF2F7;
+  --text-muted: #8B9BB0;
   --primary: var(--brand-500);
   --primary-hover: var(--brand-400);
-  --primary-soft: var(--brand-950);
+  --primary-soft: #0F2A1B;
   --ring: var(--brand-500);
 
-  --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.25);
+  --shadow-soft: 0 1px 3px rgb(0 0 0 / 0.4);
   --shield-glow:
-    0 0 0 1px color-mix(in srgb, var(--brand-500) 40%, transparent),
-    0 0 16px color-mix(in srgb, var(--brand-500) 20%, transparent);
+    0 0 0 1px color-mix(in srgb, var(--brand-500) 35%, transparent),
+    0 0 14px color-mix(in srgb, var(--brand-500) 14%, transparent);
 
   /* Semantic verdict tokens (dark mode, >= 4.5:1 contrast for fg on soft) */
   --allow-fg: #4ADE80;

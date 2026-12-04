@@ -201,7 +201,12 @@ export function PolicyRulesView() {
                         <div className="text-[11px] text-text-muted">{item.server}</div>
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-text-muted">
-                        <span className="break-all">{item.pinnedHash}</span>
+                        <div className="break-all">{item.pinnedHash}</div>
+                        {tampered && item.currentHash !== item.pinnedHash && (
+                          <div className="mt-1 break-all text-[11px] text-deny-fg">
+                            observed: {item.currentHash}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right">
                         {tampered ? (

@@ -17,6 +17,24 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
+def _load_dotenv(env_path: Path) -> None:
+    """Load key=value pairs from repo-root .env without overriding existing env vars."""
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding='utf-8').splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, _, val = line.partition('=')
+        key = key.strip()
+        val = val.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = val
+
+
+_load_dotenv(BASE_DIR.parent.parent / '.env')
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
@@ -54,6 +72,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'my.middleware.SimpleCorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -185,3 +204,21 @@ GUARD_AI_DETECTOR_PATH = os.environ.get('GUARD_AI_DETECTOR_PATH', '')
 GUARD_LLM_PATH = os.environ.get('GUARD_LLM_PATH', '')
 GUARD_HONEYPOT_PATH = os.environ.get('GUARD_HONEYPOT_PATH', '')
 GUARD_ADAPTER_TIMEOUT_SECONDS = os.environ.get('GUARD_ADAPTER_TIMEOUT_SECONDS', '2.5')
+GUARD_ALLOW_PUBLIC_BOOTSTRAP = os.environ.get(
+    'GUARD_ALLOW_PUBLIC_BOOTSTRAP',
+    'True' if DEBUG else 'False',
+).lower() in ('1', 'true', 'yes')
+
+# Google OAuth 2.0 & Pre-LLM Gmail Scanner settings
+GOOGLE_CLIENT_ID = os.environ.get('GOOGLE_CLIENT_ID', '').strip()
+GOOGLE_CLIENT_SECRET = os.environ.get('GOOGLE_CLIENT_SECRET', '').strip()
+GOOGLE_REDIRECT_URI = os.environ.get(
+    'GOOGLE_REDIRECT_URI',
+    'http://localhost:5173/auth/google/callback',
+).strip()
+ATHENA_OAUTH_TOKEN_KEY = os.environ.get('ATHENA_OAUTH_TOKEN_KEY', '').strip()
+ATHENA_GATEWAY_URL = os.environ.get('ATHENA_GATEWAY_URL', 'http://127.0.0.1:8000').rstrip('/')
+ATHENA_HONEYPOT_URL = os.environ.get('ATHENA_HONEYPOT_URL', 'http://127.0.0.1:8088').rstrip('/')
+ATHENA_OLLAMA_URL = os.environ.get('ATHENA_OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/')
+ATHENA_LLM_MODEL = os.environ.get('ATHENA_LLM_MODEL', 'llama3.2:3b').strip()
+ATHENA_PRESCAN_BLOCK_THRESHOLD = float(os.environ.get('ATHENA_PRESCAN_BLOCK_THRESHOLD', '0.75'))

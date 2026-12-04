@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import uuid
 
+from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -583,3 +585,366 @@ class AuditLogEntry(models.Model):
 
     def __str__(self) -> str:
         return f'#{self.sequence_number} {self.event_type} ({self.entry_hash[:10]})'
+
+
+def default_rbac_policy() -> dict[str, str]:
+    return {
+        'read_doc': 'ALLOW',
+        'summarize_text': 'ALLOW',
+        'read_env': 'DENY',
+        'send_email': 'ASK',
+    }
+
+
+def default_canary_rules() -> list[dict[str, object]]:
+    return [
+        {
+            'id': 'canary_sk',
+            'pattern': 'sk-canary-*',
+            'label': 'Canary Token (sk-canary-*)',
+            'description': 'Tripwire for planted API credentials (e.g. sk-canary-94a2) in tool inputs or egress.',
+            'enabled': True,
+        },
+        {
+            'id': 'canary_db',
+            'pattern': 'PROD_DB_URL',
+            'label': 'Production DB URI (PROD_DB_URL)',
+            'description': 'Blocks unauthorized environment secret reads or exfiltration of database URIs.',
+            'enabled': True,
+        },
+    ]
+
+
+class BastionConfig(models.Model):
+    """Per-operator persistent firewall settings for the ATHENA Bastion UI."""
+
+    owner = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='bastion_config',
+    )
+    shield_enabled = models.BooleanField(default=True)
+    core_engine = models.BooleanField(default=True)
+    smart_sync = models.BooleanField(default=True)
+    shield_guard = models.BooleanField(default=True)
+    session_taint = models.CharField(max_length=32, default='TRUSTED')
+    rbac_policy = models.JSONField(default=default_rbac_policy, blank=True)
+    canary_rules = models.JSONField(default=default_canary_rules, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f'BastionConfig({self.owner}, shield={self.shield_enabled}, taint={self.session_taint})'
+
+
+class BastionEventRecord(models.Model):
+    """UI-projected firewall evaluation event backed by Guard models and hash-chained audit logs."""
+
+    id = models.CharField(primary_key=True, max_length=64)
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='bastion_events',
+    )
+    tool_request = models.OneToOneField(
+        ToolActionRequest,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='bastion_event',
+    )
+    approval_request = models.ForeignKey(
+        ApprovalRequest,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='bastion_events',
+    )
+    incident = models.ForeignKey(
+        Incident,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='bastion_events',
+    )
+    ts = models.DateTimeField(default=timezone.now)
+    tool = models.CharField(max_length=128)
+    args = models.JSONField(default=dict, blank=True)
+    source = models.CharField(max_length=255, default='workspace:docs')
+    taint = models.CharField(max_length=32, default='TRUSTED_USER')
+    verdict = models.CharField(max_length=16, default='ALLOW')
+    state = models.CharField(max_length=16, default='EXECUTED')
+    rule = models.CharField(max_length=64, blank=True, default='')
+    asset = models.CharField(max_length=128, blank=True, default='')
+    reason = models.TextField(blank=True, default='')
+    remediation = models.CharField(max_length=255, blank=True, default='')
+    latency_ms = models.FloatField(default=0.0)
+    checks = models.JSONField(default=list, blank=True)
+    hidden = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-ts', '-created_at']
+
+    def to_audit_entry_dict(self) -> dict[str, object]:
+        payload: dict[str, object] = {
+            'id': self.id,
+            'ts': self.ts.isoformat(),
+            'tool': self.tool,
+            'args': self.args or {},
+            'taint': self.taint,
+            'verdict': self.verdict,
+            'state': self.state,
+            'reason': self.reason,
+            'latencyMs': round(float(self.latency_ms or 0)),
+            'checks': self.checks or [],
+        }
+        if self.rule:
+            payload['rule'] = self.rule
+        if self.asset:
+            payload['asset'] = self.asset
+        if self.remediation:
+            payload['remediation'] = self.remediation
+        return payload
+
+    def __str__(self) -> str:
+        return f'{self.id} {self.tool} [{self.verdict}/{self.state}]'
+
+
+def _get_token_fernet() -> Fernet:
+    """Derive a deterministic Fernet key from ATHENA_OAUTH_TOKEN_KEY or SECRET_KEY."""
+    raw_secret = (
+        getattr(settings, 'ATHENA_OAUTH_TOKEN_KEY', '')
+        or getattr(settings, 'SECRET_KEY', 'athena-dev-fallback-key')
+    )
+    digest = hashlib.sha256(f'athena-oauth-token-v1:{raw_secret}'.encode('utf-8')).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def encrypt_oauth_secret(plaintext: str) -> str:
+    """Encrypt an OAuth secret string before database persistence."""
+    if not plaintext:
+        return ''
+    return _get_token_fernet().encrypt(plaintext.encode('utf-8')).decode('ascii')
+
+
+def decrypt_oauth_secret(ciphertext: str) -> str:
+    """Decrypt an OAuth secret string retrieved from database storage."""
+    if not ciphertext:
+        return ''
+    try:
+        return _get_token_fernet().decrypt(ciphertext.encode('ascii')).decode('utf-8')
+    except InvalidToken:
+        return ''
+
+
+class OAuthConnectionMode(models.TextChoices):
+    GOOGLE_OAUTH = 'google_oauth', 'Google OAuth 2.0'
+    DEMO_MODE = 'demo_mode', 'Demo / Test Mode'
+
+
+class GmailScanStatus(models.TextChoices):
+    UNSCANNED = 'UNSCANNED', 'Unscanned'
+    SAFE = 'SAFE', 'Safe'
+    QUARANTINED = 'QUARANTINED', 'Quarantined'
+
+
+class GoogleOAuthConnection(models.Model):
+    """Stores Google OAuth 2.0 identity metadata and encrypted access/refresh tokens."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='google_oauth_connection',
+    )
+    google_sub = models.CharField(max_length=128, blank=True, db_index=True)
+    email = models.EmailField(max_length=320)
+    display_name = models.CharField(max_length=255, blank=True)
+    avatar_url = models.URLField(max_length=1024, blank=True)
+    mode = models.CharField(
+        max_length=32,
+        choices=OAuthConnectionMode.choices,
+        default=OAuthConnectionMode.DEMO_MODE,
+    )
+    scopes = models.JSONField(default=list, blank=True)
+    encrypted_access_token = models.TextField(blank=True)
+    encrypted_refresh_token = models.TextField(blank=True)
+    token_expires_at = models.DateTimeField(null=True, blank=True)
+    connected = models.BooleanField(default=True)
+    last_synced_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def set_tokens(self, access_token: str = '', refresh_token: str = '') -> None:
+        if access_token:
+            self.encrypted_access_token = encrypt_oauth_secret(access_token)
+        if refresh_token:
+            self.encrypted_refresh_token = encrypt_oauth_secret(refresh_token)
+
+    def get_access_token(self) -> str:
+        return decrypt_oauth_secret(self.encrypted_access_token)
+
+    def get_refresh_token(self) -> str:
+        return decrypt_oauth_secret(self.encrypted_refresh_token)
+
+    def to_safe_dict(self) -> dict[str, object]:
+        """Serialize non-secret connection status (never exposes OAuth tokens)."""
+        return {
+            'connected': self.connected,
+            'email': self.email,
+            'displayName': self.display_name or self.email,
+            'avatarUrl': self.avatar_url,
+            'mode': self.mode,
+            'scopes': list(self.scopes or []),
+            'hasStoredTokens': bool(self.encrypted_access_token or self.encrypted_refresh_token),
+            'tokenExpiresAt': self.token_expires_at.isoformat() if self.token_expires_at else None,
+            'lastSyncedAt': self.last_synced_at.isoformat() if self.last_synced_at else None,
+        }
+
+    def __str__(self) -> str:
+        return f'GoogleOAuthConnection({self.email}, mode={self.mode}, connected={self.connected})'
+
+
+class GmailMessageRecord(models.Model):
+    """Synced or demo-mode email record gated by ATHENA Pre-LLM CNN scanners."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='gmail_messages',
+    )
+    gmail_message_id = models.CharField(max_length=128, db_index=True)
+    thread_id = models.CharField(max_length=128, blank=True)
+    sender = models.CharField(max_length=320)
+    recipient = models.CharField(max_length=320, blank=True)
+    reply_to = models.CharField(max_length=320, blank=True)
+    subject = models.CharField(max_length=512)
+    received_at = models.DateTimeField(default=timezone.now)
+    body_text = models.TextField(blank=True)
+    attachments = models.JSONField(default=list, blank=True)
+    extracted_urls = models.JSONField(default=list, blank=True)
+    scan_status = models.CharField(
+        max_length=24,
+        choices=GmailScanStatus.choices,
+        default=GmailScanStatus.UNSCANNED,
+    )
+    badge = models.CharField(max_length=64, default='UNSCANNED')
+    overall_risk = models.FloatField(default=0.0)
+    scan_latency_ms = models.FloatField(default=0.0)
+    blocked_channels = models.JSONField(default=list, blank=True)
+    quarantine_reason = models.TextField(blank=True)
+    channel_results = models.JSONField(default=list, blank=True)
+    ai_summary = models.TextField(blank=True)
+    ai_reply_draft = models.TextField(blank=True)
+    llm_model = models.CharField(max_length=64, default='llama3.2:3b')
+    last_scanned_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-received_at', '-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['owner', 'gmail_message_id'],
+                name='uniq_gmail_msg_owner_msg_id',
+            )
+        ]
+
+    def to_api_dict(self) -> dict[str, object]:
+        return {
+            'id': str(self.id),
+            'gmailMessageId': self.gmail_message_id,
+            'threadId': self.thread_id,
+            'sender': self.sender,
+            'recipient': self.recipient,
+            'replyTo': self.reply_to,
+            'subject': self.subject,
+            'receivedAt': self.received_at.isoformat(),
+            'bodyPreview': (self.body_text or '')[:320],
+            'bodyText': self.body_text,
+            'attachments': list(self.attachments or []),
+            'extractedUrls': list(self.extracted_urls or []),
+            'scanStatus': self.scan_status,
+            'badge': self.badge,
+            'overallRisk': round(float(self.overall_risk or 0.0), 4),
+            'scanLatencyMs': round(float(self.scan_latency_ms or 0.0), 2),
+            'blockedChannels': list(self.blocked_channels or []),
+            'quarantineReason': self.quarantine_reason,
+            'channelResults': list(self.channel_results or []),
+            'aiSummary': self.ai_summary,
+            'aiReplyDraft': self.ai_reply_draft,
+            'llmModel': self.llm_model,
+            'canUseLlm': self.scan_status == GmailScanStatus.SAFE,
+            'lastScannedAt': self.last_scanned_at.isoformat() if self.last_scanned_at else None,
+        }
+
+    def __str__(self) -> str:
+        return f'GmailMessage({self.subject[:40]}, status={self.scan_status}, risk={self.overall_risk:.2f})'
+
+
+class ScanEvent(models.Model):
+    """Per-channel Pre-LLM security scanner telemetry event (email/file/web)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='prescan_events',
+    )
+    gmail_message = models.ForeignKey(
+        GmailMessageRecord,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name='scan_events',
+    )
+    content_scan = models.ForeignKey(
+        ContentScan,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='prescan_events',
+    )
+    incident = models.ForeignKey(
+        Incident,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='prescan_events',
+    )
+    channel = models.CharField(max_length=16, db_index=True)
+    target_label = models.CharField(max_length=512)
+    risk_score = models.FloatField(default=0.0)
+    blocked = models.BooleanField(default=False)
+    gateway_status = models.PositiveIntegerField(default=200)
+    verdict = models.CharField(max_length=32, default='SAFE')
+    latency_ms = models.FloatField(default=0.0)
+    reason = models.TextField(blank=True)
+    honeypot_forwarded = models.BooleanField(default=False)
+    llm_halted = models.BooleanField(default=False)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def to_api_dict(self) -> dict[str, object]:
+        return {
+            'id': str(self.id),
+            'gmailMessageId': str(self.gmail_message_id) if self.gmail_message_id else None,
+            'channel': self.channel,
+            'targetLabel': self.target_label,
+            'riskScore': round(float(self.risk_score or 0.0), 4),
+            'blocked': self.blocked,
+            'gatewayStatus': self.gateway_status,
+            'verdict': self.verdict,
+            'latencyMs': round(float(self.latency_ms or 0.0), 2),
+            'reason': self.reason,
+            'honeypotForwarded': self.honeypot_forwarded,
+            'llmHalted': self.llm_halted,
+            'createdAt': self.created_at.isoformat(),
+        }
+
+    def __str__(self) -> str:
+        return f'ScanEvent({self.channel}, risk={self.risk_score:.2f}, blocked={self.blocked})'

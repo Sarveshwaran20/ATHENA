@@ -2,7 +2,7 @@ import { httpClient } from "./httpClient";
 import { mockClient } from "./mockClient";
 import type { FirewallClient } from "./types";
 
-const useMock = import.meta.env.VITE_USE_MOCK !== "false";
+const useMock = import.meta.env.VITE_USE_MOCK === "true";
 
 export const firewallClient: FirewallClient = useMock ? mockClient : httpClient;
 export { useMock };

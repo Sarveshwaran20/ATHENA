@@ -1,3 +1,4 @@
+import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
   ChevronDown,
@@ -80,6 +81,8 @@ export function BastionPanel() {
     toggleSubsystem,
     sessionTaint,
     auditLog,
+    approvingIds,
+    resolveApproval,
     clearAuditLog,
     exportAuditJsonl,
   } = useFirewall();
@@ -87,8 +90,6 @@ export function BastionPanel() {
   const [filter, setFilter] = useState<AuditFilter>("ALL");
   const [viewMode, setViewMode] = useState<"card" | "jsonl">("card");
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
-
-  if (!panelOpen) return null;
 
   const filteredLog =
     filter === "ALL"
@@ -346,6 +347,27 @@ export function BastionPanel() {
                       </p>
                     )}
 
+                    {entry.verdict === "ASK" && entry.state === "PENDING" && (
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={Boolean(approvingIds[entry.id])}
+                          onClick={() => void resolveApproval(entry.id, "approve")}
+                          className="rounded-[7px] bg-brand-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-700 disabled:opacity-60 transition-colors cursor-pointer"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(approvingIds[entry.id])}
+                          onClick={() => void resolveApproval(entry.id, "reject")}
+                          className="rounded-[7px] border border-deny-border bg-surface px-2.5 py-1 text-[11px] font-semibold text-deny-fg hover:bg-deny-soft disabled:opacity-60 transition-colors cursor-pointer"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    )}
+
                     {entry.verdict === "DENY" && (
                       <div className="mt-2">
                         <button
@@ -385,19 +407,45 @@ export function BastionPanel() {
   );
 
   return (
-    <>
-      {/* Desktop docked 320px column */}
-      <div className="hidden lg:block lg:shrink-0">{panelBody}</div>
+    <AnimatePresence>
+      {panelOpen && (
+        <>
+          {/* Desktop docked 320px column */}
+          <motion.div
+            initial={{ opacity: 0, x: 20 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 20 }}
+            transition={{ duration: 0.22, ease: "easeOut" }}
+            className="hidden lg:flex lg:h-full lg:shrink-0"
+          >
+            {panelBody}
+          </motion.div>
 
-      {/* Mobile slide-over drawer */}
-      <div className="fixed inset-0 z-40 flex justify-end lg:hidden">
-        <div
-          className="fixed inset-0 bg-brand-950/50"
-          aria-hidden="true"
-          onClick={() => setPanelOpen(false)}
-        />
-        <div className="relative z-10 h-full">{panelBody}</div>
-      </div>
-    </>
+          {/* Mobile slide-over drawer */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 z-40 flex justify-end lg:hidden"
+          >
+            <div
+              className="fixed inset-0 bg-black/60 backdrop-blur-[1px]"
+              aria-hidden="true"
+              onClick={() => setPanelOpen(false)}
+            />
+            <motion.div
+              initial={{ x: 320 }}
+              animate={{ x: 0 }}
+              exit={{ x: 320 }}
+              transition={{ type: "spring", stiffness: 360, damping: 34 }}
+              className="relative z-10 h-full"
+            >
+              {panelBody}
+            </motion.div>
+          </motion.div>
+        </>
+      )}
+    </AnimatePresence>
   );
 }

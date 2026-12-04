@@ -1,3 +1,4 @@
+import { useMock } from "../api";
 import { useFirewall } from "../context/FirewallContext";
 import { LogoImage } from "./logo/LogoImage";
 
@@ -13,7 +14,11 @@ export function Footer() {
           height={16}
           className="shrink-0"
         />
-        <span>Round 0/1 Interactive Prototype — Deterministic Policy &amp; Taint Simulation</span>
+        <span>
+          {useMock
+            ? "Round 0/1 Interactive Prototype — Deterministic Policy & Taint Simulation"
+            : "ATHENA Bastion — Connected to Django Live Security Guard"}
+        </span>
       </div>
     </footer>
   );

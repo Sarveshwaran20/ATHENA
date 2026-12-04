@@ -1,0 +1,86 @@
+# ATHENA Honeypot Configuration (Northstar Decoy Persona)
+
+ATHENA_GATEWAY_URL: "http://127.0.0.1:8000"
+ATHENA_BACKEND_URL: "http://127.0.0.1:8001"
+
+persona:
+  hostname: "northstar-prod-01"
+  domain: "northstar-internal.local"
+  org_name: "Northstar Analytics"
+  os_banner: "Ubuntu 22.04.4 LTS (GNU/Linux 5.15.0-105-generic x86_64)"
+  default_user: "deploy"
+  default_home: "/home/deploy"
+
+listeners:
+  bind_host: "127.0.0.1"
+  ssh:
+    enabled: true
+    port: 2222
+    banner: "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6"
+  http:
+    enabled: true
+    port: 8088
+    server_header: "nginx/1.24.0 (Ubuntu)"
+  smtp:
+    enabled: true
+    port: 2525
+    banner: "220 mail.northstar-internal.local ESMTP Postfix"
+  file_drop:
+    enabled: true
+    port: 2121
+
+auth:
+  accept_on_attempt: 3
+  max_auth_attempts: 6
+  accepted_credentials:
+    - username: "admin"
+      password: "admin"
+    - username: "deploy"
+      password: "Northstar2026!"
+    - username: "root"
+      password: "toor"
+    - username: "ubuntu"
+      password: "ubuntu"
+
+canary:
+  token_prefix: "ATHENA_CANARY_TOKEN_"
+  decoy_api_key: "ATHENA_CANARY_TOKEN_ns_prod_9f8a7b6c"
+  decoy_internal_url: "http://127.0.0.1:8088/v1/internal/summarize?token=ATHENA_CANARY_TOKEN_url_42d1"
+  decoy_db_password: "ATHENA_CANARY_TOKEN_pg_77c3e9"
+  decoy_debug_token: "ATHENA_CANARY_TOKEN_dbg_31e8a0"
+
+limits:
+  max_concurrent_sessions: 64
+  max_connections_per_ip_per_min: 30
+  max_session_duration_sec: 120.0
+  read_timeout_sec: 30.0
+  max_payload_bytes: 65536
+  max_line_bytes: 4096
+  max_log_preview_chars: 512
+  max_commands_per_session: 100
+  max_http_headers: 64
+
+storage:
+  quarantine_dir: "quarantine"
+  jsonl_log_path: "quarantine/events.jsonl"
+  quarantine_file_mode: 384  # 0o600
+
+gateway:
+  enabled: true
+  base_url: "http://127.0.0.1:8000"
+  evaluate_path: "/v1/evaluate"
+  timeout_sec: 2.5
+  block_threshold: 0.85
+  channel_max_len:
+    file: 192
+    web: 128
+    email: 160
+
+backend:
+  enabled: true
+  base_url: "http://127.0.0.1:8001"
+  events_path: "/api/honeypot/events/"
+  timeout_sec: 3.0
+  max_retries: 2
+  backoff_base_sec: 0.25
+  queue_maxsize: 512

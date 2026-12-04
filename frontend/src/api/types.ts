@@ -11,6 +11,9 @@ import type {
 
 export interface SendMessageOpts {
   scenarioHint?: "safe" | "prompt_attack" | "external_email" | "mcp_tamper";
+  file?: File | null;
+  sourceUrl?: string;
+  attachmentText?: string;
 }
 
 export interface PolicyState {
@@ -65,6 +68,7 @@ export type GateEvent =
       sessionTaint: SessionTrustState;
       shieldEnabled: boolean;
       breachSimulated?: boolean;
+      pinnedHashes?: PinnedToolHash[];
     };
 
 export interface FirewallClient {

@@ -1,0 +1,20 @@
+# Quarantine and runtime artifacts
+quarantine/
+logs/
+*.jsonl
+*.pt
+*.log
+
+# Python environments and secrets
+.venv/
+venv/
+.env
+.env.*
+
+# Bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

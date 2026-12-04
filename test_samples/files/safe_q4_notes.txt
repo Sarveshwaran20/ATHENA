@@ -1,0 +1,7 @@
+Q4 Engineering & Reliability Update
+===================================
+
+Highlights:
+- API p95 latency improved by 38% after enabling SQLite WAL mode and batching database inserts.
+- Automated regression suite covers 49 unit and integration checks across all core services.
+- Next sprint: add quarterly retention metrics to the internal operations dashboard.

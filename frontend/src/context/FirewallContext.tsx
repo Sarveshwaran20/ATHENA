@@ -7,6 +7,7 @@ import {
 } from "react";
 import { createStore, useStore } from "zustand";
 import { firewallClient } from "../api";
+import { isAuthVerified } from "../api/gmailClient";
 import type { GateEvent, PolicyState, SendMessageOpts } from "../api/types";
 import type {
   AppTab,
@@ -35,6 +36,7 @@ export interface ToolPipelineState {
 
 export interface FirewallStoreState {
   initialized: boolean;
+  hydratedOk: boolean;
   isStreaming: boolean;
   activeTab: AppTab;
   darkMode: boolean;
@@ -47,10 +49,14 @@ export interface FirewallStoreState {
   auditLog: AuditLogEntry[];
   messages: ChatMessage[];
   toolPipelines: Record<string, ToolPipelineState>;
+  approvingIds: Record<string, boolean>;
+  remediatingIds: Record<string, boolean>;
+  lastGateLatencyMs: number | null;
+  lastApiLatencyMs: number | null;
   liveAnnouncement: string;
   errorMessage: string | null;
 
-  hydrate: () => Promise<void>;
+  hydrate: (force?: boolean) => Promise<void>;
   setActiveTab: (tab: AppTab) => void;
   toggleDarkMode: () => void;
   setPanelOpen: (open: boolean) => void;
@@ -86,6 +92,7 @@ function applyDarkClass(dark: boolean): void {
 function createFirewallStore() {
   return createStore<FirewallStoreState>((set, get) => ({
     initialized: false,
+    hydratedOk: false,
     isStreaming: false,
     activeTab: "assistant",
     darkMode: false,
@@ -110,25 +117,37 @@ function createFirewallStore() {
     auditLog: [],
     messages: [],
     toolPipelines: {},
+    approvingIds: {},
+    remediatingIds: {},
+    lastGateLatencyMs: null,
+    lastApiLatencyMs: null,
     liveAnnouncement: "",
     errorMessage: null,
 
-    hydrate: async () => {
-      if (get().initialized) return;
+    hydrate: async (force = false) => {
+      if (get().initialized && !force) return;
+      const t0 = performance.now();
       try {
         const snapshot = await firewallClient.getSnapshot();
+        const apiMs = Math.max(1, Math.round(performance.now() - t0));
+        const latestGate = snapshot.auditLog[0]?.latencyMs ?? null;
         set({
           initialized: true,
+          hydratedOk: true,
+          errorMessage: null,
           shieldEnabled: snapshot.shieldEnabled,
           subsystems: snapshot.subsystems,
           sessionTaint: snapshot.sessionTaint,
           policy: snapshot.policy,
           pinnedHashes: snapshot.pinnedHashes,
           auditLog: snapshot.auditLog,
+          lastApiLatencyMs: apiMs,
+          lastGateLatencyMs: latestGate,
         });
       } catch (err) {
         set({
-          initialized: true,
+          initialized: false,
+          hydratedOk: false,
           errorMessage: err instanceof Error ? err.message : "Failed to initialize firewall state",
         });
       }
@@ -148,10 +167,12 @@ function createFirewallStore() {
     setPanelOpen: (open) => set({ panelOpen: open }),
 
     setShield: async (enabled) => {
+      const t0 = performance.now();
       try {
         const updated = await firewallClient.setShield(enabled);
         set({
           shieldEnabled: updated,
+          lastApiLatencyMs: Math.max(1, Math.round(performance.now() - t0)),
           liveAnnouncement: updated
             ? "ATHENA Bastion Shield turned ON"
             : "ATHENA Bastion Shield turned OFF — Unprotected mode",
@@ -164,10 +185,12 @@ function createFirewallStore() {
     toggleSubsystem: async (key) => {
       const current = get().subsystems;
       const next: SubsystemState = { ...current, [key]: !current[key] };
+      const t0 = performance.now();
       try {
         const saved = await firewallClient.setSubsystems(next);
         set({
           subsystems: saved,
+          lastApiLatencyMs: Math.max(1, Math.round(performance.now() - t0)),
           liveAnnouncement: `${key} ${saved[key] ? "enabled" : "disabled"}`,
         });
       } catch (err) {
@@ -176,14 +199,16 @@ function createFirewallStore() {
     },
 
     sendPrompt: async (prompt, attachment, opts) => {
-      const trimmed = prompt.trim();
+      const hasAttachmentSource = Boolean(opts?.file || opts?.sourceUrl || attachment);
+      const trimmed = prompt.trim() || (hasAttachmentSource ? "Inspect and summarize the attached content." : "");
       if (!trimmed || get().isStreaming) return;
 
       const userMsg: ChatMessage = {
         id: `msg_u_${Date.now().toString(36)}`,
         role: "user",
         content: trimmed,
-        attachment: attachment ?? undefined,
+        attachment: opts?.file?.name ?? attachment ?? undefined,
+        sourceUrl: opts?.sourceUrl ?? undefined,
       };
 
       set((state) => ({
@@ -193,10 +218,17 @@ function createFirewallStore() {
         liveAnnouncement: "Sending prompt through ATHENA Bastion firewall",
       }));
 
+      const t0 = performance.now();
       try {
-        await consumeStream(firewallClient.sendMessage(trimmed, attachment, opts), set);
-        const hashes = await firewallClient.getPinnedHashes();
-        set({ pinnedHashes: hashes });
+        const receivedHashes = await consumeStream(
+          firewallClient.sendMessage(trimmed, attachment, opts),
+          set,
+        );
+        if (!receivedHashes) {
+          const hashes = await firewallClient.getPinnedHashes();
+          set({ pinnedHashes: hashes });
+        }
+        set({ lastApiLatencyMs: Math.max(1, Math.round(performance.now() - t0)) });
       } catch (err) {
         set({
           errorMessage: err instanceof Error ? err.message : "Failed to process message",
@@ -209,12 +241,14 @@ function createFirewallStore() {
     resolveApproval: async (eventId, decision) => {
       set((state) => {
         const existing = state.toolPipelines[eventId];
-        if (!existing) return state;
         return {
-          toolPipelines: {
-            ...state.toolPipelines,
-            [eventId]: { ...existing, resolvingApproval: true },
-          },
+          approvingIds: { ...state.approvingIds, [eventId]: true },
+          toolPipelines: existing
+            ? {
+                ...state.toolPipelines,
+                [eventId]: { ...existing, resolvingApproval: true },
+              }
+            : state.toolPipelines,
         };
       });
 
@@ -222,6 +256,8 @@ function createFirewallStore() {
         const { entry, followUpText } = await firewallClient.resolveApproval(eventId, decision);
         set((state) => {
           const existing = state.toolPipelines[eventId];
+          const nextApproving = { ...state.approvingIds };
+          delete nextApproving[eventId];
           const updatedPipelines = existing
             ? {
                 ...state.toolPipelines,
@@ -240,6 +276,7 @@ function createFirewallStore() {
           };
 
           return {
+            approvingIds: nextApproving,
             toolPipelines: updatedPipelines,
             auditLog: state.auditLog.map((item) => (item.id === entry.id ? entry : item)),
             messages: [...state.messages, confirmMsg],
@@ -250,52 +287,83 @@ function createFirewallStore() {
           };
         });
       } catch (err) {
-        set({ errorMessage: err instanceof Error ? err.message : "Approval failed" });
+        set((state) => {
+          const existing = state.toolPipelines[eventId];
+          const nextApproving = { ...state.approvingIds };
+          delete nextApproving[eventId];
+          return {
+            errorMessage: err instanceof Error ? err.message : "Approval failed",
+            approvingIds: nextApproving,
+            toolPipelines: existing
+              ? {
+                  ...state.toolPipelines,
+                  [eventId]: { ...existing, resolvingApproval: false },
+                }
+              : state.toolPipelines,
+          };
+        });
       }
     },
 
     executeRemediation: async (entryId) => {
       set((state) => {
         const existing = state.toolPipelines[entryId];
-        if (!existing) return state;
         return {
-          toolPipelines: {
-            ...state.toolPipelines,
-            [entryId]: { ...existing, remediating: true },
-          },
+          remediatingIds: { ...state.remediatingIds, [entryId]: true },
+          toolPipelines: existing
+            ? {
+                ...state.toolPipelines,
+                [entryId]: { ...existing, remediating: true },
+              }
+            : state.toolPipelines,
         };
       });
 
       try {
         const updatedEntry = await firewallClient.executeRemediation(entryId);
-        const [snapshot, hashes] = await Promise.all([
-          firewallClient.getSnapshot(),
-          firewallClient.getPinnedHashes(),
-        ]);
+        const snapshot = await firewallClient.getSnapshot();
 
         set((state) => {
           const existing = state.toolPipelines[entryId];
+          const nextRemediating = { ...state.remediatingIds };
+          delete nextRemediating[entryId];
           return {
             sessionTaint: snapshot.sessionTaint,
-            pinnedHashes: hashes,
+            pinnedHashes: snapshot.pinnedHashes,
+            remediatingIds: nextRemediating,
             auditLog: state.auditLog.map((item) =>
               item.id === updatedEntry.id ? updatedEntry : item,
             ),
             toolPipelines: existing
               ? {
-                  ...state.toolPipelines,
-                  [entryId]: {
-                    ...existing,
-                    entry: updatedEntry,
-                    remediating: false,
-                  },
-                }
+                ...state.toolPipelines,
+                [entryId]: {
+                  ...existing,
+                  entry: updatedEntry,
+                  remediating: false,
+                },
+              }
               : state.toolPipelines,
             liveAnnouncement: `Incident ${updatedEntry.tool} marked REMEDIATED`,
           };
         });
       } catch (err) {
         set({ errorMessage: err instanceof Error ? err.message : "Remediation failed" });
+        set((state) => {
+          const existing = state.toolPipelines[entryId];
+          const nextRemediating = { ...state.remediatingIds };
+          delete nextRemediating[entryId];
+          return {
+            errorMessage: err instanceof Error ? err.message : "Remediation failed",
+            remediatingIds: nextRemediating,
+            toolPipelines: existing
+              ? {
+                ...state.toolPipelines,
+                [entryId]: { ...existing, remediating: false },
+              }
+              : state.toolPipelines,
+          };
+        });
       }
     },
 
@@ -346,9 +414,11 @@ function createFirewallStore() {
       }));
 
       try {
-        await consumeStream(firewallClient.simulateTamper(), set);
-        const hashes = await firewallClient.getPinnedHashes();
-        set({ pinnedHashes: hashes });
+        const receivedHashes = await consumeStream(firewallClient.simulateTamper(), set);
+        if (!receivedHashes) {
+          const hashes = await firewallClient.getPinnedHashes();
+          set({ pinnedHashes: hashes });
+        }
       } catch (err) {
         set({ errorMessage: err instanceof Error ? err.message : "Tamper simulation failed" });
       } finally {
@@ -362,6 +432,15 @@ function createFirewallStore() {
         auditLog: [],
         liveAnnouncement: "Audit log cleared",
       });
+      try {
+        await firewallClient.clearAuditLog();
+        set({
+          auditLog: [],
+          liveAnnouncement: "Audit log cleared",
+        });
+      } catch (err) {
+        set({ errorMessage: err instanceof Error ? err.message : "Failed to clear audit log" });
+      }
     },
 
     exportAuditJsonl: async () => {
@@ -378,6 +457,23 @@ function createFirewallStore() {
       anchor.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
       set({ liveAnnouncement: "Exported audit log as JSONL" });
+      try {
+        const content = await firewallClient.exportJsonl();
+        const blob = new Blob([content ? `${content}\n` : ""], {
+          type: "application/x-ndjson;charset=utf-8",
+        });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = `athena-bastion-audit-${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.jsonl`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        set({ liveAnnouncement: "Exported audit log as JSONL" });
+      } catch (err) {
+        set({ errorMessage: err instanceof Error ? err.message : "Failed to export audit log" });
+      }
     },
 
     resetChat: async () => {
@@ -389,6 +485,18 @@ function createFirewallStore() {
         pinnedHashes: snapshot.pinnedHashes,
         liveAnnouncement: "Conversation reset",
       });
+      try {
+        const snapshot = await firewallClient.resetSession();
+        set({
+          messages: [],
+          toolPipelines: {},
+          sessionTaint: snapshot.sessionTaint,
+          pinnedHashes: snapshot.pinnedHashes,
+          liveAnnouncement: "Conversation reset",
+        });
+      } catch (err) {
+        set({ errorMessage: err instanceof Error ? err.message : "Failed to reset session" });
+      }
     },
 
     clearError: () => set({ errorMessage: null }),
@@ -402,7 +510,8 @@ async function consumeStream(
       | Partial<FirewallStoreState>
       | ((state: FirewallStoreState) => Partial<FirewallStoreState>),
   ) => void,
-): Promise<void> {
+): Promise<boolean> {
+  let receivedHashes = false;
   for await (const evt of stream) {
     switch (evt.type) {
       case "tool_proposed": {
@@ -455,18 +564,22 @@ async function consumeStream(
         set((state) => {
           const existing = state.toolPipelines[evt.eventId];
           return {
-            auditLog: [evt.entry, ...state.auditLog],
+            lastGateLatencyMs: evt.entry.latencyMs,
+            auditLog: [
+              evt.entry,
+              ...state.auditLog.filter((item) => item.id !== evt.entry.id),
+            ],
             toolPipelines: existing
               ? {
-                  ...state.toolPipelines,
-                  [evt.eventId]: {
-                    ...existing,
-                    activeStep: 4,
-                    resolved: true,
-                    checks: evt.entry.checks,
-                    entry: evt.entry,
-                  },
-                }
+                ...state.toolPipelines,
+                [evt.eventId]: {
+                  ...existing,
+                  activeStep: 4,
+                  resolved: true,
+                  checks: evt.entry.checks,
+                  entry: evt.entry,
+                },
+              }
               : state.toolPipelines,
             liveAnnouncement: `${evt.entry.tool} verdict: ${evt.entry.verdict}`,
           };
@@ -495,14 +608,19 @@ async function consumeStream(
       }
 
       case "final": {
-        set({
+        if (evt.pinnedHashes) {
+          receivedHashes = true;
+        }
+        set((state) => ({
           sessionTaint: evt.sessionTaint,
           shieldEnabled: evt.shieldEnabled,
-        });
+          pinnedHashes: evt.pinnedHashes ?? state.pinnedHashes,
+        }));
         break;
       }
     }
   }
+  return receivedHashes;
 }
 
 type FirewallStoreApi = ReturnType<typeof createFirewallStore>;
@@ -516,6 +634,10 @@ export function FirewallProvider({ children }: { children: ReactNode }) {
   }
 
   useEffect(() => {
+    const path = window.location.pathname.replace(/\/+$/, "") || "/";
+    if (path === "/login" || path === "/auth/google/callback" || !isAuthVerified()) {
+      return;
+    }
     void storeRef.current?.getState().hydrate();
   }, []);
 
