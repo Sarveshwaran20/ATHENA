@@ -1,0 +1,141 @@
+@import "tailwindcss";
+@config "../tailwind.config.ts";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Bastion Green Theme – CSS Variables */
+:root {
+  --brand-50: #F2FBF5;
+  --brand-100: #DDF4E4;
+  --brand-200: #BCE8CB;
+  --brand-300: #8DD5A8;
+  --brand-400: #55BB80;
+  --brand-500: #2FA062;
+  --brand-600: #1F8450;
+  --brand-700: #196842;
+  --brand-800: #165337;
+  --brand-900: #12432E;
+  --brand-950: #0A261A;
+
+  /* Light mode tokens */
+  --bg: #F7FAF8;
+  --surface: #FFFFFF;
+  --surface-2: #EEF4F0;
+  --border: #E2EAE5;
+  --text: #0F1F17;
+  --text-muted: #5B6B62;
+  --primary: var(--brand-600);
+  --primary-hover: var(--brand-700);
+  --primary-soft: var(--brand-50);
+  --ring: var(--brand-500);
+
+  /* Elevation & glow */
+  --shadow-soft: 0 1px 2px rgb(15 31 23 / 0.06);
+  --shield-glow: none;
+
+  /* Semantic verdict tokens (light mode, >= 4.5:1 contrast for fg on soft) */
+  --allow-fg: #15803D;
+  --allow-soft: #E8F8EE;
+  --allow-border: #A7E3BC;
+  --allow-accent: #16A34A;
+
+  --deny-fg: #B91C1C;
+  --deny-soft: #FDECEC;
+  --deny-border: #F5B8B8;
+  --deny-accent: #DC2626;
+
+  --ask-fg: #B45309;
+  --ask-soft: #FEF3E2;
+  --ask-border: #F5CE87;
+  --ask-accent: #D97706;
+
+  --drift-fg: #7C3AED;
+  --drift-soft: #F1EBFE;
+  --drift-border: #CBB8FA;
+  --drift-accent: #7C3AED;
+}
+
+.dark {
+  /* Dark mode tokens */
+  --bg: #0B1410;
+  --surface: #111C16;
+  --surface-2: #172620;
+  --border: #223329;
+  --text: #E6F0EA;
+  --text-muted: #8FA398;
+  --primary: var(--brand-500);
+  --primary-hover: var(--brand-400);
+  --primary-soft: var(--brand-950);
+  --ring: var(--brand-500);
+
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.25);
+  --shield-glow:
+    0 0 0 1px color-mix(in srgb, var(--brand-500) 40%, transparent),
+    0 0 16px color-mix(in srgb, var(--brand-500) 20%, transparent);
+
+  /* Semantic verdict tokens (dark mode, >= 4.5:1 contrast for fg on soft) */
+  --allow-fg: #4ADE80;
+  --allow-soft: #0F2A1B;
+  --allow-border: #1D4D32;
+  --allow-accent: #4ADE80;
+
+  --deny-fg: #F87171;
+  --deny-soft: #2B1214;
+  --deny-border: #5C2326;
+  --deny-accent: #F87171;
+
+  --ask-fg: #FBBF24;
+  --ask-soft: #2B1E0B;
+  --ask-border: #5C4014;
+  --ask-accent: #FBBF24;
+
+  --drift-fg: #A78BFA;
+  --drift-soft: #1E1635;
+  --drift-border: #3B2B68;
+  --drift-accent: #A78BFA;
+}
+
+@layer base {
+  body {
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 15px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  code,
+  pre,
+  kbd,
+  samp,
+  .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
+  [role="switch"]:focus-visible,
+  [role="tab"]:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition-property: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
